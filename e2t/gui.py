@@ -274,6 +274,7 @@ class App:
         r4 = ttk.Frame(af)
         r4.grid(row=3, column=0, columnspan=4, pady=(0, 8))
         add_btn(r4, "select", "📋 انتخاب پست‌ها (ارسال فقط تیک‌خورده‌ها)", self.on_select_posts, 0)
+        add_btn(r4, "reset", "🧹 ریست حافظهٔ ذخیرهٔ کانال", self.on_reset_memory, 1)
 
         # ── پیشرفت ──
         pf = ttk.LabelFrame(self.root, text=" 📈 پیشرفت ")
@@ -749,6 +750,46 @@ class App:
                 pass
         except Exception as e:
             self._log(f"✖ خروجی CSV: {e}", "err")
+
+    def on_reset_memory(self):
+        """پاک‌کردن حافظهٔ ذخیرهٔ کانال (پست‌ها/رسانه‌ها/وضعیت‌ها) با تأیید."""
+        if self.busy:
+            messagebox.showinfo("مشغول", "اول عملیات در جریان را تمام کن.")
+            return
+        try:
+            c = self._collect()
+        except Exception:
+            c = self.cfg
+        ch = normalize_channel(c.get("source_channel") or "")
+        if not ch:
+            messagebox.showinfo("ریست حافظه", "اول نام کانال مبدا را بنویس.")
+            return
+        try:
+            n = Store(ch, base_dir=ROOT / "data").stats()["total"]
+        except Exception:
+            n = 0
+        if not n:
+            messagebox.showinfo("ریست حافظه",
+                                f"برای «{ch}» چیزی ذخیره نشده؛ چیزی برای پاک کردن نیست.")
+            return
+        ans = messagebox.askyesno(
+            "ریست حافظهٔ ذخیرهٔ کانال",
+            f"حافظهٔ ذخیرهٔ «{ch}» پاک شود؟\n\n"
+            f"• {n} پست ذخیره‌شده + رسانه‌ها + وضعیت ارسال‌ها حذف می‌شود.\n"
+            "• خودِ کانال مبدا و تنظیمات پنل پاک نمی‌شود.\n\n"
+            "بعد از پاک‌کردن، «⬇️ دانلود کانال ایتا» را بزن تا دوباره از اول جمع شود.",
+            icon="warning")
+        if not ans:
+            return
+        try:
+            from .storage import reset_channel_memory
+            if reset_channel_memory(ch, ROOT / "data"):
+                self._log(f"🧹 حافظهٔ ذخیرهٔ «{ch}» پاک شد ({n} پست حذف شد).", "ok")
+                self._refresh_stats()
+            else:
+                messagebox.showerror("ریست حافظه", "پاک کردن ممکن نشد — دوباره تلاش کن.")
+        except Exception as e:
+            messagebox.showerror("ریست حافظه", f"خطا: {e}")
 
     def on_select_posts(self):
         c = self._collect()

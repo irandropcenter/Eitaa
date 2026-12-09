@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ذخیره‌سازی وضعیت: برای هر کانال یک پوشه + manifest.json (resume-safe)."""
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -178,3 +179,20 @@ class Store:
         if not self.media_dir.exists():
             return 0
         return sum(1 for _ in self.media_dir.iterdir())
+
+
+def reset_channel_memory(channel: str, base_dir=None) -> bool:
+    """پاک‌کردن کامل حافظهٔ ذخیرهٔ یک کانال (پست‌ها، رسانه‌ها، وضعیت‌ها).
+
+    برای وقتی که کانال/بازه/تنظیمات را اشتباه انتخاب کرده‌ای و می‌خواهی
+    از صفر شروع کنی. خودِ تنظیمات (config.json) دست‌نخورده می‌ماند.
+    خروجی: True اگر واقعاً چیزی پاک شد.
+    """
+    if not channel:
+        return False
+    root = Path(base_dir) if base_dir else DATA_DIR
+    d = root / f"eitaa_{channel}"
+    if not d.exists():
+        return False
+    shutil.rmtree(d, ignore_errors=True)
+    return not d.exists()

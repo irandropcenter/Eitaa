@@ -642,6 +642,31 @@ class WebComposer:
             self.log(f"  [{n}/{total}] پست #{mid}" + (f" ({dj})" if dj else "") +
                      f" — متن {len(text)} کاراکتر، {len(files)} فایل")
 
+            # کاسهٔ ایمنی حافظهٔ قدیمی: متنِ نویزی/CTA (مثل «مشاهده») ارسال نشود
+            from .eitaa_scraper import is_noise_text
+            if is_noise_text(text):
+                text = ""
+                self.log("    ⚠ متن نویزی/CTA («مشاهده») حذف شد.")
+
+            # پستِ خالی (بدون متن و بدون فایل آماده) نباید ارسال شود
+            if not files and not text.strip():
+                skipped += 1
+                if dry:
+                    self.log("    ⤼ خالی است (بدون متن و فایل) — کنار رفت.")
+                elif p.get("media"):
+                    store.set_status(mid, "error")
+                    store.save()
+                    self.log("    ⤼ رسانه دارد ولی فایلی آماده نیست — در اجرای بعدی دوباره تلاش می‌شود.")
+                else:
+                    store.set_status(mid, "empty")
+                    store.save()
+                    self.log("    ⤼ بدون متن و بدون فایل — کنار رفت.")
+                if progress:
+                    progress({"phase": "upload", "platform": self.label, "done": n,
+                              "total": total, "last_dur": time.time() - t0,
+                              "sent": sent, "skipped": skipped, "dry": would})
+                continue
+
             if dry:
                 would += 1
                 self.log("    🧪 [شبیه‌سازی] ارسال نشد.")

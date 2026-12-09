@@ -37,8 +37,8 @@ from e2t.browser import port_open  # noqa: E402
 from e2t.composer import (WebComposer, apply_replacements, build_rules,  # noqa: E402
                           split_text)
 from e2t.core import Pipeline, fmt_eta  # noqa: E402
-from e2t.eitaa_scraper import (html_to_text, normalize_channel,  # noqa: E402
-                               resolve_post_years)
+from e2t.eitaa_scraper import (EitaaScraper, html_to_text, is_noise_text,  # noqa: E402
+                               normalize_channel, resolve_post_years)
 from e2t.logfile import DailyLog  # noqa: E402
 from e2t.notify import notify  # noqa: E402
 from e2t.report import export_csv, infer_type  # noqa: E402
@@ -229,6 +229,59 @@ from bs4 import BeautifulSoup  # noqa: E402
 t = html_to_text(BeautifulSoup("<div>خط۱<br>خط۲ <a href='https://x.y'>لینک</a></div>",
                                "html.parser").select_one("div"))
 check("html_to_text", t == "خط۱\nخط۲ لینک (https://x.y)", repr(t))
+t2 = html_to_text(BeautifulSoup("<div><a href='/s/ch/1'>متن</a></div>",
+                                "html.parser").select_one("div"),
+                  base="https://eitaa.com")
+check("html_to_text relative link + base", t2 == "متن (https://eitaa.com/s/ch/1)", repr(t2))
+
+# نویز/CTA (مثل دکمهٔ «مشاهده») نباید متن پست شود
+check("noise: مشاهده", is_noise_text("مشاهده"))
+check("noise: مشاهده punct", is_noise_text("  مشاهده.  "))
+check("noise: views footer fa", is_noise_text("۱۲۳ مشاهده"))
+check("noise: views footer en", is_noise_text("1234 مشاهده"))
+check("noise: read more", is_noise_text("Read more"))
+check("noise: مشاهده+url", is_noise_text("مشاهده (https://x.y/z)"))
+check("not noise: real text", not is_noise_text("این یک متن واقعی از پست است"))
+check("not noise: empty", not is_noise_text(""))
+check("not noise: bare url", not is_noise_text("(https://x.y/z)"))
+
+# parse_posts: متن نویزی/CTA → لینک واقعی یا خالی (ذخیره نشود)
+scr = EitaaScraper(None, "ch", "https://eitaa.com",
+                   ST.Store("unitchan", base_dir=tmp / "data"),
+                   log=lambda *a: None)
+
+
+def _noise_block(cta, extra=""):
+    return ("<div class='tgme_widget_message'>"
+            "<a class='tgme_widget_message_date' href='/s/ch/78'>۱۲ مهر</a>"
+            f"<div class='tgme_widget_message_text'>{cta}</div>"
+            f"{extra}</div>")
+
+
+posts = scr.parse_posts(_noise_block("<a href='/s/ch/76'>مشاهده</a>"))
+check("noise CTA → other-post link kept",
+      posts and posts[0]["text"] == "https://eitaa.com/s/ch/76",
+      repr(posts[0]["text"] if posts else None))
+posts = scr.parse_posts(_noise_block("<a href='/s/ch/78'>مشاهده</a>"))
+check("noise CTA → self link emptied",
+      posts and posts[0]["text"] == "",
+      repr(posts[0]["text"] if posts else None))
+posts = scr.parse_posts(
+    _noise_block("مشاهده", "<div class='post_body'>متن واقعی پست اینجاست</div>"))
+check("noise + real sibling text",
+      posts and posts[0]["text"] == "متن واقعی پست اینجاست",
+      repr(posts[0]["text"] if posts else None))
+
+# ریست حافظهٔ ذخیرهٔ کانال
+_rd = tmp / "data" / "eitaa_resetchan"
+_rd.mkdir(parents=True, exist_ok=True)
+(_rd / "manifest.json").write_text("{}", encoding="utf-8")
+check("reset memory removes dir",
+      ST.reset_channel_memory("resetchan", tmp / "data") is True and not _rd.exists())
+check("reset memory missing dir",
+      ST.reset_channel_memory("resetchan", tmp / "data") is False)
+check("reset memory empty channel",
+      ST.reset_channel_memory("", tmp / "data") is False)
 
 # ================= composer pure functions =================
 print("— composer (منطق خالص) —")

@@ -42,6 +42,35 @@ EXT_BY_CTYPE = {
 EXT_BY_KIND = {"photo": ".jpg", "gif": ".gif", "video": ".mp4", "voice": ".ogg",
                "audio": ".mp3", "file": ".dat"}
 
+# متن‌های نویزی/CTA (مثل دکمهٔ «مشاهده» یا فوتر «۱۲۳ مشاهده») که نباید
+# به‌عنوان متنِ پست ارسال شوند — متن واقعی پست چیز دیگری است.
+NOISE_EXACT = {
+    "مشاهده", "لینک", "ادامه", "ادامه مطلب", "ادامهٔ مطلب",
+    "اینجا", "کلیک", "کلیک کنید", "بیشتر", "نمایش",
+    "read more", "more", "link", "here", "view", "preview",
+}
+NOISE_RE = re.compile(
+    r"^(?:مشاهده(?:ٔ\s*بیشتر)?|ادامه(?:ٔ)?\s*مطلب|کلیک\s*کنید|لینک|اینجا|"
+    r"read\s*more|more|link|here|view|preview)\s*[.!?؟]*$", re.I)
+VIEWS_FOOTER_RE = re.compile(r"^[0-9۰-۹\s.,،/:-]*مشاهده$")
+
+
+def is_noise_text(t) -> bool:
+    """آیا متن فقط نویز/دکمهٔ CTA است (مثل «مشاهده» یا فوتر تعداد بازدید)؟"""
+    s = re.sub(r"[\u200c\u200d\s]+", " ", (t or "")).strip()
+    if not s:
+        return False
+    # «مشاهده (https://…)» هم نویز است — لینکش را خودِ _de_noise نگه می‌دارد
+    s = re.sub(r"\s*\((https?://[^)\s]+)\)", "", s).strip()
+    core = s.strip(".!؟:،, ")
+    if not core:
+        return False
+    if VIEWS_FOOTER_RE.match(core):
+        return True
+    if core.lower() in NOISE_EXACT:
+        return True
+    return bool(NOISE_RE.match(core))
+
 
 def _kind_from_classes(classes: str, base: str) -> str:
     """دقیق‌تر کردن نوع رسانه با تلماح کلاس‌ها (وویس/ویدیو گرد/گیف/…)."""
@@ -108,8 +137,12 @@ class ScrapeError(Exception):
 
 
 # ---------------------------------------------------------------- text helpers
-def html_to_text(el) -> str:
-    """تبدیل HTML پست به متن ساده با حفظ خطوط و لینک‌ها."""
+def html_to_text(el, base: str = "") -> str:
+    """تبدیل HTML پست به متن ساده با حفظ خطوط و لینک‌ها.
+
+    اگر `base` داده شود، لینک‌های نسبی (مثل /s/channel/123) هم به لینک کامل
+    تبدیل می‌شوند تا متنِ لینکِ مخفی از دست نرود.
+    """
     if el is None:
         return ""
     parts = []
@@ -137,8 +170,11 @@ def html_to_text(el) -> str:
             walk(ch)
         if href:
             t = node.get_text(" ", strip=True)
-            if (href.startswith("http") or href.startswith("tg://")) and href not in t:
-                append_text(f" ({href})")
+            full = href
+            if base and href.startswith("/"):
+                full = urljoin(base.rstrip("/") + "/", href)
+            if (full.startswith("http") or full.startswith("tg://")) and full not in t:
+                append_text(f" ({full})")
         if name in ("p", "div", "blockquote", "li", "tr", "video", "table", "ul", "ol", "figure", "pre", "h1", "h2", "h3", "h4", "h5", "h6"):
             if parts and not parts[-1].endswith("\n"):
                 append_text("\n")
@@ -278,11 +314,15 @@ class EitaaScraper:
                 cands = [t for t in b.select("[class*='text']") if t.get_text(strip=True)]
                 text_el = max(cands, key=lambda t: len(t.get_text(strip=True)), default=None)
             if text_el is not None:
-                text = html_to_text(text_el)
+                text = html_to_text(text_el, self.base)
                 html_snip = str(text_el)
             else:
                 text = self._fallback_text(b)
                 html_snip = ""
+
+            # نویز/CTA (مثل دکمهٔ «مشاهده») نباید متن پست شود
+            if is_noise_text(text):
+                text = self._de_noise(b, text_el, mid)
 
             media = self._collect_media(b)
             full_text = b.get_text(" ", strip=True)
@@ -344,6 +384,52 @@ class EitaaScraper:
             except Exception:
                 pass
         return c.get_text("\n", strip=True)
+
+    def _de_noise(self, block, text_el, mid) -> str:
+        """حذف متن نویزی/CTA («مشاهده»): اول متن واقعیِ دیگرِ بلاک، بعد لینک‌های
+        داخل المان (به‌جز permalink خودِ همین پست)، وگرنه خالی + دامپ دیباگ."""
+        fb = self._fallback_text(block)
+        if fb:
+            cleaned = "\n".join(ln for ln in fb.split("\n")
+                                if ln.strip() and not is_noise_text(ln)).strip()
+            if cleaned:
+                return cleaned
+        src = text_el if text_el is not None else block
+        links = []
+        try:
+            anchors = src.find_all("a", href=True)
+        except Exception:
+            anchors = []
+        for a in anchors:
+            href = (a.get("href") or "").strip()
+            if href.startswith(("#", "javascript:", "mailto:")):
+                continue
+            full = urljoin(self.base.rstrip("/") + "/", href)
+            if not full.startswith("http"):
+                continue
+            m2 = MSG_ANCHOR_RE.search(full)
+            if m2 and str(mid) == m2.group(2):
+                continue  # permalink خودِ همین پست — فایده‌ای ندارد
+            if full not in links:
+                links.append(full)
+        if links:
+            return "\n".join(links)
+        self._dump_noise(block, mid)
+        return ""
+
+    def _dump_noise(self, block, mid):
+        """ذخیرهٔ HTML پستِ نویزی برای دیباگ ساختار واقعی صفحهٔ ایتا."""
+        try:
+            from .config import DEBUG_DIR
+            DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+            if len(list(DEBUG_DIR.glob("*noise*"))) >= 12:
+                return
+            path = DEBUG_DIR / f"{self.channel}_noise_{mid}.html"
+            path.write_text(str(block), encoding="utf-8", errors="ignore")
+            self.log(f"  ⚠️ متن پست #{mid} فقط نویز/CTA («مشاهده») است — ذخیره نشد؛ "
+                     f"HTML دیباگ: {path}")
+        except Exception:
+            pass
 
     def _collect_media(self, block):
         media, seen = [], set()
@@ -489,6 +575,21 @@ class EitaaScraper:
 
         self._ensure_page()
 
+        # تکمیل رسانهٔ ناقصِ پست‌های قبلی (دانلود ناموفق در اجرای قبلی)
+        repair = []
+        for mid in self.store.ids_sorted():
+            m = self.store.get(mid) or {}
+            media = m.get("media") or []
+            if media and len(m.get("files") or []) < len(media):
+                repair.append(m)
+        if repair:
+            self.log(f"🔧 {len(repair)} پست رسانهٔ ناقص دارد — تکمیل دانلود…")
+            for m in repair:
+                if stop_check and stop_check():
+                    break
+                self._download_media_for(m)
+            self.store.save()
+
         pages = 0
         total_added = 0
         first = True
@@ -523,11 +624,22 @@ class EitaaScraper:
 
             seen_new = [p for p in posts if not self.store.has(p["id"])]
             added = 0
+            empty_skipped = 0
             for p in seen_new:
-                if self._in_range(p):
-                    self.store.add(p)
-                    self._download_media_for(p)
-                    added += 1
+                if not self._in_range(p):
+                    continue
+                # پستِ بدون متنِ قابل ارسال و بدون رسانه نباید وارد صف شود —
+                # جلوی ارسال چیزهایی مثل «مشاهده» یا پیام خالی را می‌گیرد
+                if not (p.get("text") or "").strip() and not p.get("media"):
+                    empty_skipped += 1
+                    if empty_skipped <= 10:
+                        self.log(f"  ⛔ پست #{p['id']} متن و رسانهٔ قابل ارسال ندارد — ذخیره نشد.")
+                    continue
+                self.store.add(p)
+                self._download_media_for(p)
+                added += 1
+            if empty_skipped > 10:
+                self.log(f"  ⛔ و {empty_skipped - 10} پست خالی دیگر هم ذخیره نشد.")
             if added:
                 self.store.save()
 

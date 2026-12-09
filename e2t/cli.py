@@ -314,6 +314,31 @@ class CliApp:
             except Exception as e:
                 print(f"⚠ {e}")
 
+    def act_reset(self):
+        from .eitaa_scraper import normalize_channel
+        from .storage import Store, reset_channel_memory
+        ch = normalize_channel(self.cfg.get("source_channel") or "")
+        if not ch:
+            print("✖ اول کانال مبدا را بنویس (منوی ۱).")
+            return
+        try:
+            n = Store(ch).stats()["total"]
+        except Exception:
+            n = 0
+        if not n:
+            print(f"برای «{ch}» چیزی ذخیره نشده؛ چیزی برای پاک کردن نیست.")
+            return
+        print(f"\n⚠ حافظهٔ ذخیرهٔ «{ch}» ({n} پست + رسانه‌ها + وضعیت ارسال‌ها) پاک شود؟")
+        print("  (خودِ کانال مبدا و تنظیمات پاک نمی‌شود)")
+        ans = input("  تایید: بله / n: ").strip().lower()
+        if ans not in ("بله", "b", "y", "yes"):
+            print("انصراف.")
+            return
+        if reset_channel_memory(ch):
+            print(f"✓ حافظهٔ «{ch}» پاک شد — با منوی ۳ دوباره دانلود کن.")
+        else:
+            print("✖ پاک کردن ممکن نشد.")
+
     def act_jobs(self):
         from . import jobs as jobs_mod
         c = self.cfg
@@ -421,6 +446,7 @@ class CliApp:
             print("10) خروجی CSV وضعیت پست‌ها (برای Excel)")
             print("11) مشاغل (چند کانال/بازه با یک کلیک)")
             print("12) انتخاب دستی پست‌ها (ارسال فقط تیک‌خورده‌ها)")
+            print("13) 🧹 ریست حافظهٔ ذخیرهٔ کانال (حذف پست‌ها/رسانه‌ها)")
             print(" 0) خروج")
             k = input("انتخاب: ").strip()
             try:
@@ -448,6 +474,8 @@ class CliApp:
                     self.act_jobs()
                 elif k == "12":
                     self.act_select()
+                elif k == "13":
+                    self.act_reset()
                 elif k == "0":
                     if self.pipe:
                         self.pipe.session.stop()
