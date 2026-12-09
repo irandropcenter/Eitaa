@@ -7,7 +7,7 @@ set E2T_PROFILE=%~dp0browser_profile
 set PY=
 where py >nul 2>nul && (set PY=py -3) || (where python >nul 2>nul && (set PY=python))
 if "%PY%"=="" goto nopython
-%PY% -c "import playwright, bs4" >nul 2>nul || %PY% -m pip install -r requirements.txt
+%PY% -c "import playwright, bs4, jdatetime" >nul 2>nul || %PY% -m pip install -r requirements.txt
 %PY% -m e2t --cli
 pause
 exit /b 0

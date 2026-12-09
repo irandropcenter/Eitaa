@@ -21,7 +21,7 @@ class StopRequested(Exception):
 JS_COMPOSER_STATE = """() => {
   const eds = [...document.querySelectorAll('[contenteditable="true"],[contenteditable=""]')]
     .filter(e => e.offsetParent !== null);
-  const ed = eds[0];
+  const ed = eds.length ? eds[eds.length - 1] : null;   // پایین‌ترین = ویرایشگر پیام
   const text = ed ? (ed.innerText || '').trim() : '';
   let files = 0;
   document.querySelectorAll('input[type=file]').forEach(i => {
@@ -172,10 +172,14 @@ def build_rules(cfg, platform: str):
 
 
 def apply_replacements(text: str, rules):
-    """اعمال قوانین (بدون حساسیت به بزرگی/کوچکی حروف لاتین)."""
+    """اعمال قوانین (بدون حساسیت به بزرگی/کوچکی حروف لاتین).
+
+    جایگزینی با lambda انجام می‌شود تا بک‌اسلش‌های خودِ جایگزین
+    (مثل `C:\\new`) به‌عنوان گروه/کنترل regex تفسیر نشوند.
+    """
     for find, repl in rules:
         try:
-            text = re.compile(re.escape(find), re.IGNORECASE).sub(repl, text)
+            text = re.compile(re.escape(find), re.IGNORECASE).sub(lambda _m, r=repl: r, text)
         except Exception:
             text = text.replace(find, repl)
     return text
@@ -381,7 +385,7 @@ class WebComposer:
                     const eds = [...document.querySelectorAll('[contenteditable="true"],[contenteditable=""]')]
                         .filter(e => e.offsetParent !== null);
                     if (!eds.length) return false;
-                    const ed = eds[0];
+                    const ed = eds[eds.length - 1];   // پایین‌ترین = ویرایشگر پیام (همان JS_SET_TEXT)
                     ed.focus();
                     ed.innerHTML = '';
                     let done = false;
@@ -412,43 +416,64 @@ class WebComposer:
             time.sleep(0.6)
         return False
 
+    def _msg_count(self):
+        """تعداد پیام‌های چت قبل از ارسال؛ اگر خواندن ممکن نشد None (یعنی فقط
+        سیگنال‌های ویرایشگر معتبرند، نه شمارندهٔ پیام)."""
+        try:
+            return int(self.page.evaluate(JS_COMPOSER_STATE).get("msgCount", 0) or 0)
+        except Exception:
+            return None
+
     def _wait_sent(self, msg_before, stop_check=None) -> bool:
         """تا از اتمام واقعی ارسال مطمئن نشویم، پست بعدی شروع نمی‌شود.
 
-        سیگنال‌ها (به‌خصوص برای بله/روبیکا که پیش‌نمایشی در ویرایشگر ندارند):
+        سیگنال‌ها:
           • وضعیت آخرین پیام: ساعت/در-حال-ارسال → صبر؛ تیک ✓ یا چشم 👁 → موفقیت
+          • پیامِ همین ارسال در چت ظاهر شده (بدون نشانگر ارسالِ معلق)
           • ویرایشگر خالی و فایل‌ها رفته و نشانگر آپلود برداشته شده
-          • پیام جدید در چت ظاهر شده (بدون نشانگر ارسالِ معلق)
+            (دو بررسی پیاپی پایدار — برای پلتفرم‌هایی که شمارندهٔ پیام ندارند)
+
+        نکتهٔ ایمنی: تیکِ پیامِ «قبلی»ِ چت هرگز به‌عنوان تأیید شمرده نمی‌شود؛
+        تأیید فقط وقتی معتبر است که پیامِ همین ارسال ظاهر شده باشد.
+        خواندن ناموفق وضعیت هم تأیید محسوب نمی‌شود (در صورت تداوم، timeout
+        می‌زند و اپراتور کمک می‌گیرد) — یعنی پستِ ارسال‌نشده هرگز «ارسال‌شده»
+        علامت نمی‌خورد.
         """
         timeout = float((self.cfg or {}).get("upload_timeout", 600) or 600)
         deadline = time.time() + timeout
+        stable = 0
         while True:
             if stop_check and stop_check():
                 raise StopRequested()
             try:
                 st = self.page.evaluate(JS_COMPOSER_STATE)
+                readable = True
             except Exception as e:
                 self.log(f"  (خواندن وضعیت ویرایشگر شکست خورد: {e})")
-                st = {}
+                st, readable = {}, False
             status = st.get("msgStatus") or {}
             pending = bool(st.get("uploading")) or bool(status.get("pending"))
-            cleared = (not st.get("text")) and int(st.get("files", 0) or 0) == 0
-            appeared = int(st.get("msgCount") or 0) > int(msg_before or 0)
-            confirmed = bool(status.get("sent")) or bool(status.get("eye"))
-            if not pending and (cleared or confirmed or appeared):
-                return True
+            if readable and not pending:
+                cleared = (not st.get("text")) and int(st.get("files", 0) or 0) == 0
+                appeared = (msg_before is not None
+                            and int(st.get("msgCount") or 0) > int(msg_before))
+                confirmed = appeared and (bool(status.get("sent")) or bool(status.get("eye")))
+                if confirmed or appeared:
+                    return True
+                if cleared:
+                    stable += 1
+                    if stable >= 2:  # دو بررسی پیاپی پایدار
+                        return True
+                else:
+                    stable = 0
             if time.time() >= deadline:
-                self.log(f"⏰ بعد از {int(timeout)}s هنوز ارسال تأیید نشد (تیک/چشم نیامد) — صف می‌ایستد.")
+                self.log(f"⏰ بعد از {int(timeout)}s هنوز ارسال تأیید نشد (تیک/پیام جدید نیامد) — صف می‌ایستد.")
                 return False
             time.sleep(0.3)
 
     def post(self, text: str, files=None, html=None, stop_check=None) -> bool:
         files = [str(f) for f in (files or [])]
         try:
-            try:
-                msg_before = self.page.evaluate(JS_COMPOSER_STATE).get("msgCount", 0)
-            except Exception:
-                msg_before = 0
             if files:
                 if not self._set_files(files):
                     return self._manual_rescue(text, files)
@@ -464,6 +489,9 @@ class WebComposer:
                             self._fill_editable(text)
                         except Exception:
                             pass
+                # شمارش پیام‌ها «همین‌قبل از ارسال» تا پیش‌نمایش پیوست
+                # (که بعد از چسباندن ظاهر می‌شود) در شمارش لحاظ نشود
+                msg_before = self._msg_count()
                 if not self._click_send():
                     return self._manual_rescue(text, files)
             else:
@@ -478,6 +506,7 @@ class WebComposer:
                         self._fill_editable(text)
                     except Exception:
                         return self._manual_rescue(text, files)
+                msg_before = self._msg_count()
                 if not self._click_send():
                     return self._manual_rescue(text, files)
 
@@ -724,10 +753,16 @@ class WebComposer:
         while sec > 0:
             if stop_check and stop_check():
                 return
-            print(f"\r    ⏳ مکث ضدفلود: {sec:3d}s ", end="", flush=True)
+            try:
+                print(f"\r    ⏳ مکث ضدفلود: {sec:3d}s ", end="", flush=True)
+            except Exception:
+                pass  # pythonw / کنسول بسته — فقط صبر کن
             time.sleep(1)
             sec -= 1
-        print("\r" + " " * 40 + "\r", end="", flush=True)
+        try:
+            print("\r" + " " * 40 + "\r", end="", flush=True)
+        except Exception:
+            pass
 
     # ---------- test ----------
     def send_test_message(self) -> bool:

@@ -3,10 +3,9 @@
 import sys
 import threading
 
-from . import config
 from . import jalali
 from .config import load, save
-from .core import Pipeline, fmt_eta
+from .core import Pipeline
 from .platforms import PLATFORMS, enabled_list
 
 
@@ -261,7 +260,8 @@ class CliApp:
 
     def act_csv(self):
         c = self.cfg
-        ch = c.get("source_channel")
+        from .eitaa_scraper import normalize_channel
+        ch = normalize_channel(c.get("source_channel", ""))
         if not ch:
             print("✖ اول کانال مبدا را بنویس (منوی ۱).")
             return

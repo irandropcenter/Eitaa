@@ -68,8 +68,10 @@ class App:
         self._worker.start()
         self.root.after(120, self._poll)
         self._refresh_stats()
+        # on_quit از thread آیکون سیستم می‌آید → به thread اصلی Tk منتقل می‌شود
         self.tray = Tray(on_show=lambda: self.root.after(0, self.root.deiconify),
-                         on_quit=self._real_close, log=lambda m: None)
+                         on_quit=lambda: self.root.after(0, self._real_close),
+                         log=lambda m: None)
         if self.cfg.get("minimize_to_tray", True) and Tray.available():
             if self.tray.start():
                 self._log("📌 در آیکون سیستم (کنار ساعت) کوچک می‌شود.", "dim")
@@ -110,7 +112,11 @@ class App:
         orow = ttk.Frame(lf)
         orow.pack(fill="x", padx=10, pady=(2, 2))
         ttk.Label(orow, text="مکث بین ارسال‌ها:").pack(side="right")
-        self.var_delay = tk.IntVar(value=int(self.cfg.get("delay_seconds", 12)))
+        try:
+            _delay0 = max(1, int(self.cfg.get("delay_seconds", 12) or 12))
+        except (TypeError, ValueError):
+            _delay0 = 12  # مقدار خراب در config.json نباید پنل را از کار بیندازد
+        self.var_delay = tk.IntVar(value=_delay0)
         sp = ttk.Spinbox(orow, from_=1, to=600, textvariable=self.var_delay, width=6)
         sp.pack(side="right", padx=8)
         ttk.Label(orow, text="ثانیه (ضد فلود؛ تلگرام ارسال سریع پشت‌سرهم را محدود می‌کند)").pack(side="right")
@@ -118,7 +124,6 @@ class App:
         ttk.Label(orow, text="   مرورگر:").pack(side="right")
         self.var_browser = tk.StringVar()
         self._browser_map = dict(BROWSER_LABELS)
-        found = [v for _, v in BROWSER_LABELS if v == self.cfg.get("browser", "auto")]
         self.var_browser.set(BROWSER_LABELS[0][0])
         combo = ttk.Combobox(orow, textvariable=self.var_browser, width=16,
                              values=[lbl for lbl, _ in BROWSER_LABELS], state="readonly")
@@ -350,6 +355,8 @@ class App:
                     self._on_progress(a)
                 elif kind == "prompt":
                     self._show_prompt(a)
+                elif kind == "refresh":
+                    self._refresh_stats()
                 elif kind == "done":
                     self._set_busy(False)
         except queue.Empty:
@@ -587,12 +594,13 @@ class App:
     def _selected_keys(self) -> list:
         return [k for k in ("telegram", "bale", "rubika") if self.platform_vars[k].get()]
 
-    def _validate(self) -> bool:
+    def _validate(self, require_targets: bool = True) -> bool:
         c = self._collect()
         if not c["source_channel"]:
             messagebox.showwarning("کانال مبدا", "نام کانال مبدا ایتا را بنویس.\nمثلاً: mychannel")
             return False
-        if not self._selected_keys():
+        # دانلود به مقصدی نیاز ندارد؛ آپلود/تست/نگهبان حداقل یک مقصد می‌خواهند
+        if require_targets and not self._selected_keys():
             messagebox.showwarning("مقصدها", "حداقل یک پیام‌رسان مقصد را تیک بزن.")
             return False
         for lbl, v in (("از", c["date_from"]), ("تا", c["date_to"])):
@@ -656,7 +664,7 @@ class App:
             self._log(traceback.format_exc(), "dim")
 
     def on_download(self):
-        if not self._validate():
+        if not self._validate(require_targets=False):
             return
         def job():
             try:
@@ -665,7 +673,7 @@ class App:
             except Exception as e:
                 self._log(f"✖ دانلود: {e}", "err")
             finally:
-                self.root.after(0, self._refresh_stats)
+                self.q.put(("refresh", None, None))  # از thread کاری → امن
         self._submit(job)
 
     def on_upload(self):
@@ -678,7 +686,7 @@ class App:
             except Exception as e:
                 self._log(f"✖ آپلود: {e}", "err")
             finally:
-                self.root.after(0, self._refresh_stats)
+                self.q.put(("refresh", None, None))  # از thread کاری → امن
         self._submit(job)
 
     def on_full(self):
@@ -696,7 +704,7 @@ class App:
             except Exception as e:
                 self._log(f"✖ اجرای کامل: {e}", "err")
             finally:
-                self.root.after(0, self._refresh_stats)
+                self.q.put(("refresh", None, None))  # از thread کاری → امن
         self._submit(job)
 
     def on_test(self):
@@ -935,7 +943,7 @@ class App:
                     if self.stop_event.is_set():
                         break
                     p.upload(keys)
-                    self.root.after(0, self._refresh_stats)
+                    self.q.put(("refresh", None, None))  # از thread کاری → امن
                     notify_mod.notify("E2T", "یک دورهٔ نگهبان با موفقیت تمام شد ✓")
                     self._log("✓ یک دوره تمام شد.", "ok")
                 except Exception as e:

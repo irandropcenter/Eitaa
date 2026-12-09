@@ -16,9 +16,18 @@ def parse_keywords(s: str):
 
 
 def parse_patterns(s: str):
-    """الگوهای regex (با ویرگول/خط جدید جدا). نامعتبر نادیده گرفته می‌شود."""
+    """الگوهای regex (با «;;» یا خط جدید جدا — همان فرمت راهنما).
+
+    جداکردن با ویرگول انجام نمی‌شود چون خودِ regexها ممکن است ویرگول
+    داشته باشند (مثل `\\d{2,3}`). نامعتبر نادیده گرفته می‌شود.
+    """
+    if not s:
+        return []
     out = []
-    for p in parse_keywords(s):
+    for p in re.split(r";;|\n", str(s)):
+        p = p.strip()
+        if not p:
+            continue
         try:
             out.append(re.compile(p, re.IGNORECASE))
         except re.error:

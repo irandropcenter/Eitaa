@@ -119,8 +119,12 @@ class BrowserSession:
             )
         self.browser_name, exe = found
 
-        profile = Path(profile_dir) if profile_dir else Path(os.environ.get("E2T_PROFILE", ""))
-        if not profile or str(profile) == "":
+        env_profile = (os.environ.get("E2T_PROFILE") or "").strip()
+        if profile_dir:
+            profile = Path(profile_dir)
+        elif env_profile:
+            profile = Path(env_profile)
+        else:
             from .config import BROWSER_PROFILE_DIR
             profile = BROWSER_PROFILE_DIR
         profile.mkdir(parents=True, exist_ok=True)

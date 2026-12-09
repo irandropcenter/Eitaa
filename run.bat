@@ -12,7 +12,7 @@ where py >nul 2>nul && (set PY=py -3) || (where python >nul 2>nul && (set PY=pyt
 if "!PY!"=="" goto nopython
 
 rem --- install deps on first run ---
-%PY% -c "import playwright, bs4" >nul 2>nul || (
+%PY% -c "import playwright, bs4, jdatetime" >nul 2>nul || (
   echo.
   echo [setup] nasb khodkar-e ketabkhane-ha (faghat bar-e avval) ...
   %PY% -m pip install --upgrade pip >nul 2>nul

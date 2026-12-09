@@ -26,7 +26,10 @@ class DailyLog:
         except OSError:
             pass
         if self.also_print:
-            print(line, *a)
+            try:
+                print(line, *a)
+            except Exception:
+                pass  # stdout ندارد (pythonw) — فقط فایل مهم است
 
     def close(self):
         try:

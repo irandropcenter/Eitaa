@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, time, traceback, urllib.request
+import os, sys, traceback
 
 print("python:", sys.version)
 print("cwd:", os.getcwd())
@@ -24,7 +24,7 @@ print("=" * 50)
 
 # --- 2) kharej kardan playwright ---
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import sync_playwright  # noqa: F401  (فقط بررسی در دسترس‌بودن)
     print("playwright: OK")
 except Exception:
     print("playwright: KHATA ->")

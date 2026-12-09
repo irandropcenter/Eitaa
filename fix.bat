@@ -46,15 +46,7 @@ echo python missing >> "%LOG%"
 goto fail
 :py_ok
 
-echo [4] check-e core.py (hamin moshkel-e ghabli)...
-!PY! -c "import sys; sys.path.insert(0,'.'); from e2t.core import Pipeline; Pipeline({}); print('core: OK - jadid va salem')" >> "%LOG%" 2>&1
-set EC=!errorlevel!
-echo core-check exit=!EC! >> "%LOG%"
-if !EC! GEQ 1 echo [X] core check FAILED - core.py khare ast >> "%LOG%"
-if !EC! LSS 1 echo    OK: core.py salem ast. >> "%LOG%"
-if !EC! GEQ 1 echo [X] core.py GHADIMI ya KHARAB AST! e2t\core.py-ye jadid ra jaygozin konid.
-
-echo [5] nasb-e khodkar-e ketabkhane-ha...
+echo [4] nasb-e khodkar-e ketabkhane-ha (avval ketabkhane-ha, baad check-e core)...
 !PY! -m pip install --upgrade pip >> "%LOG%" 2>&1
 !PY! -m pip install -r requirements.txt >> "%LOG%" 2>&1
 !PY! -c "import playwright, bs4, jdatetime; print('deps: OK')" >> "%LOG%" 2>&1
@@ -63,6 +55,14 @@ echo deps-check exit=!EC! >> "%LOG%"
 if !EC! GEQ 1 echo [X] pip FAILED - net ya pip
 if !EC! GEQ 1 echo [X] pip FAILED >> "%LOG%"
 if !EC! LSS 1 echo    OK: ketabkhane-ha tamam. >> "%LOG%"
+
+echo [5] check-e core.py...
+!PY! -c "import sys; sys.path.insert(0,'.'); from e2t.core import Pipeline; Pipeline({}); print('core: OK - jadid va salem')" >> "%LOG%" 2>&1
+set EC=!errorlevel!
+echo core-check exit=!EC! >> "%LOG%"
+if !EC! GEQ 1 echo [X] core check FAILED >> "%LOG%"
+if !EC! LSS 1 echo    OK: core.py salem ast. >> "%LOG%"
+if !EC! GEQ 1 echo [X] core check KHARAB AST - khata ra dar log bekhunid.
 
 echo [6] shoro-ye panel... (khoroji tamam dar fix_log.txt)
 echo ===== PANEL START ===== >> "%LOG%"

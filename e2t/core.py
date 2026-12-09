@@ -9,12 +9,13 @@ import time
 from . import jalali
 from .browser import BrowserSession
 from .storage import Store
-from .eitaa_scraper import EitaaScraper, ScrapeError, normalize_channel
+from .eitaa_scraper import EitaaScraper, normalize_channel
 from .composer import make_composer
 from .platforms import PLATFORMS
 
 
-def fmt_eta(sec: float) -> str:
+def fmt_eta(sec) -> str:
+    """متن فارسی زمان باقی‌مانده؛ sec می‌تواند None/NaN/منفی باشد → «—»."""
     if sec is None or sec <= 0 or sec != sec:
         return "—"
     sec = int(sec)
@@ -84,8 +85,8 @@ class Pipeline:
         return f_iso, t_iso, f_lbl, t_lbl
 
     def _log_range(self, f_lbl, t_lbl):
-        if f_lbl != "ابتدا" or t_lbl != "انتها":
-            self.log(f"🗓 بازهٔ تاریخ شمسی: از {f_lbl} تا {t_lbl}")
+        if f_lbl or t_lbl:
+            self.log(f"🗓 بازهٔ تاریخ شمسی: از {f_lbl or 'ابتدا'} تا {t_lbl or 'انتها'}")
 
     # ---------- download ----------
     def download(self) -> dict:
@@ -96,7 +97,7 @@ class Pipeline:
         self._log_range(f_lbl, t_lbl)
         scraper = EitaaScraper(
             self.session, ch,
-            self.cfg.get("eitaa_base", "https://eitaa.com"),
+            self.cfg.get("eitaa_base") or "https://eitaa.com",
             store, log=self.log,
             page_delay=float(self.cfg.get("eitaa_page_delay", 0.6)),
             debug=bool(self.cfg.get("debug")),
@@ -108,10 +109,7 @@ class Pipeline:
         self.log("   (Ctrl+C یا دکمهٔ توقف امن است؛ بعداً ادامه می‌دهد)")
         t0 = time.time()
         self._dl_state["t0"] = t0
-        try:
-            added = scraper.collect_all(stop_check=self.stopped)
-        except ScrapeError as e:
-            raise
+        added = scraper.collect_all(stop_check=self.stopped)
         # اگر بازه فعال است و پست‌های ذخیره‌شدهٔ قدیمی تاریخ ندارند، یک گذرِ تاریخ بزن
         if f_iso or t_iso:
             missing = sum(1 for i in store.ids_sorted() if not (store.get(i) or {}).get("date_iso"))

@@ -18,6 +18,11 @@ DEFAULTS = {
     "source_channel": "",
     # مقصد هر پیام‌رسان: "@name" یا نام کاربری یا "" (انتخاب دستی در مرورگر)
     "targets": {"telegram": "", "bale": "", "rubika": ""},
+    # بازنویسی آدرس پایه (خالی = پیشفرض؛ برای تست/آینه‌های جایگزین)
+    "eitaa_base": "",
+    "telegram_base": "",
+    "bale_base": "",
+    "rubika_base": "",
     # کدام مقصدها فعال باشند
     "platforms_enabled": {"telegram": True, "bale": False, "rubika": False},
     # مکث بین هر آپلود (ثانیه) — برای جلوگیری از فلود

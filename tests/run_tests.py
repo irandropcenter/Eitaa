@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """تست end-to-end: اسکرپ ایتای قلابی + آپلود به تلگرام قلابی با کرومیوم واقعی روی CDP."""
-import json
 import shutil
 import subprocess
 import sys
@@ -56,6 +55,10 @@ _posts = [{"jm": 1, "jd": 1}, {"jm": 12, "jd": 28}, {"jm": None}]
 resolve_post_years(_posts, jdatetime.date(1405, 9, 12))
 check("year inference across new year", _posts[0]["jy"] == 1405 and _posts[1]["jy"] == 1404, str(_posts))
 
+# قطعی‌کردن تست: استنتاج سال پست‌های قلابی (ماه ۲..۵) نباید به تاریخِ روزِ
+# اجرای تست وابسته باشد — امروز را ثابت می‌کنیم (۱۴۰۵/۰۹/۱۲)
+_j.today_j = lambda: jdatetime.date(1405, 9, 12)
+
 # ---------------- fake server ----------------
 srv = start_server()
 PORT = srv.server_address[1]
@@ -66,15 +69,24 @@ tmp = Path(tempfile.mkdtemp(prefix="e2t_test_"))
 
 # ---------------- browser via CDP ----------------
 print("— راه‌اندازی کرومیوم با CDP —")
-import os
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 pw = sync_playwright().start()
 exe = pw.chromium.executable_path
 pw.stop()
 
+if not (exe and Path(exe).exists()):
+    # به‌جای crash مبهم، راهنمای صریح بده و با کد متفاوت خارج شو
+    print("✖ مرورگر همراه Playwright نصب نیست — بخش مرورگریِ تست اجرا نشد.")
+    print("   برای نصب:  python -m playwright install chromium")
+    print("   (یک‌بار run.bat را هم بزنید تا نصب خودکار انجام شود)")
+    print("   تست‌های واحدِ بدون مرورگر:  python tests/test_unit.py")
+    srv.shutdown()
+    shutil.rmtree(tmp, ignore_errors=True)
+    sys.exit(2)
+
 profile = tmp / "browser_profile"
-cmd = [exe, f"--remote-debugging-port=9222", f"--user-data-dir={profile}",
+cmd = [exe, "--remote-debugging-port=9222", f"--user-data-dir={profile}",
        "--headless=new", "--no-first-run", "--no-sandbox", "about:blank"]
 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 deadline = time.time() + 30
@@ -374,9 +386,11 @@ with open(csv_path, encoding="utf-8-sig") as fh:
 check("csv headers", rows[0][0] == "شناسه" and "وضعیت" in rows[0] and "انتخاب" in rows[0], str(rows[0][:5]))
 check("csv posted status", any(r[3] == "ارسال‌شده" for r in rows[1:]), str([r[3] for r in rows[1:]]))
 
-# notify + tray (در لینوکس بدون winotify/pystray → بی‌خطر False)
-check("notify safe", notify("تست", "پیام تست", log=lambda *a: None) is False)
-check("tray unavailable here", Tray.available() is False)
+# notify + tray (در هر سیستم‌عاملی باید بی‌خطر باشد و bool برگرداند؛
+# ویندوز با winotify واقعاً اعلان می‌دهد، لینوکس فقط لاگ می‌کند)
+_notify_ret = notify("تست", "پیام تست", log=lambda *a: None)
+check("notify safe", isinstance(_notify_ret, bool), repr(_notify_ret))
+check("tray availability", isinstance(Tray.available(), bool), repr(Tray.available()))
 
 # daily log
 dlog = DailyLog(tmp / "logs", also_print=False)
@@ -393,9 +407,10 @@ check("sent_today", tstore.sent_today() == 2, str(tstore.sent_today()))
 tstore.data["meta"]["sent_date"] = "2000-01-01"
 check("sent_today rollover", tstore.sent_today() == 0, str(tstore.sent_today()))
 
-# ffmpeg + compression
+# ffmpeg + compression (ffmpeg فقط با نصب مرورگر Playwright می‌آید —
+# نبودِ آن خطا نیست، فقط نباید مسیر خراب برگرداند)
 ff = P.find_ffmpeg()
-check("find_ffmpeg", bool(ff) and Path(ff).exists(), str(ff))
+check("find_ffmpeg", ff is None or Path(ff).exists(), str(ff))
 check("compress no-trigger", P.maybe_compress(f1, 100, log=lambda *a: None) is None)
 check("compress graceful fail", P.maybe_compress(big, 1, log=lambda *a: None) is None)
 
@@ -597,7 +612,7 @@ sel_store.set_selected(1, True)
 check("re-selected in queue", [p_["id"] for p_ in sel_store.pending_posts()] == [1])
 
 # core.Pipeline smoke: upload path uses enabled platforms
-from e2t.core import Pipeline, fmt_eta
+from e2t.core import fmt_eta  # noqa: E402
 check("fmt_eta", fmt_eta(125).startswith("≈ 2") or "دقیقه" in fmt_eta(125), fmt_eta(125))
 
 # ---------------- cleanup ----------------

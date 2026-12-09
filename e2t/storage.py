@@ -22,7 +22,11 @@ class Store:
         if self.path.exists():
             try:
                 d = json.loads(self.path.read_text(encoding="utf-8"))
-                if isinstance(d, dict) and "messages" in d:
+                if isinstance(d, dict) and isinstance(d.get("messages"), dict):
+                    # فقط کلیدهای عددیِ معتبر (شناسه پیام) — کلید خراب نباید
+                    # جاهای دیگر (min/int روی شناسه‌ها) کرش کند
+                    d["messages"] = {k: v for k, v in d["messages"].items()
+                                     if str(k).isdigit() and isinstance(v, dict)}
                     self.data = d
             except Exception:
                 pass
@@ -84,7 +88,10 @@ class Store:
             m["status"] = "downloaded"
 
     def ids_sorted(self):
-        return sorted(self.data["messages"].keys(), key=lambda x: int(x))
+        # فقط شناسه‌های عددی؛ کلید خراب در manifest نباید جایی (min/int روی
+        # شناسه‌ها، CSV، فیلتر تاریخ) کرش کند
+        return sorted((k for k in self.data["messages"] if str(k).isdigit()),
+                      key=int)
 
     def set_selected(self, mid, selected: bool):
         """انتخاب دستی پست برای ارسال/ارسال‌نشدن (پنجرهٔ «📋 انتخاب پست‌ها»)."""
