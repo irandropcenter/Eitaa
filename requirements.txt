@@ -1,0 +1,6 @@
+playwright>=1.40
+beautifulsoup4>=4.12
+jdatetime>=4.1
+winotify; platform_system == "Windows"
+pystray; platform_system == "Windows"
+pillow; platform_system == "Windows"
